@@ -1,0 +1,14 @@
+[project]
+name = "hotel-system"
+version = "0.1.0"
+description = "Sample Django hotel management system for CCINFOM."
+requires-python = ">=3.12"
+dependencies = [
+    "django>=6.0.7,<6.1",
+    "django-unfold>=0.110.1",
+    "pymysql>=1.2.4",
+    "python-dotenv>=1.2.2",
+]
+
+[tool.uv]
+package = false

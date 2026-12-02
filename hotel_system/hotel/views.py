@@ -1,189 +1,131 @@
-import json
 from datetime import date
 
+from django.contrib import messages
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.defaultfilters import floatformat
 
 from .forms import BookingForm
 from .models import Booking, BookingStatus, Room, RoomStatus
-from .pdf_rendering import render_to_pdf
-from .report_charts import make_line_chart
 from .reporting import build_occupancy_report, build_revenue_report
 
-REVENUE_CHART_COLOR = '#2563eb'
-OCCUPANCY_CHART_COLOR = '#0891b2'
+
+def _peso(amount): return f'₱{floatformat(amount, 0)}'
 
 
-def _requested_year(request):
-    year_param = request.GET.get('year')
-    if not year_param or not year_param.isdigit():
-        return date.today().year
-    return int(year_param)
+def _sync_room_status(room, booking_id):
+    has_reserved = Booking.objects.filter(room=room, status=BookingStatus.RESERVED).exclude(booking_id=booking_id).exists()
+    room.status = RoomStatus.RESERVED if has_reserved else RoomStatus.AVAILABLE
+    room.save()
 
 
-def _available_report_years():
-    current_year = date.today().year
-    return [current_year - 1, current_year]
-
-
-def _chart_color_context(hex_color, fill_opacity=0.1):
-    red, green, blue = (int(hex_color.lstrip('#')[index:index + 2], 16) for index in (0, 2, 4))
-    return {
-        'chart_border_color': hex_color,
-        'chart_fill_color': f'rgba({red}, {green}, {blue}, {fill_opacity})',
-    }
+def _transition(request, booking_id, expected, new_status, action, update_room):
+    if request.method != 'POST':
+        return redirect('dashboard')
+    with transaction.atomic():
+        booking = get_object_or_404(Booking.objects.select_related('room'), booking_id=booking_id)
+        if booking.status != expected:
+            messages.error(request, f'Booking #{booking.booking_id} cannot be {action} because it is {booking.status}.')
+            return redirect('dashboard')
+        booking.status = new_status
+        booking.save()
+        update_room(booking)
+    messages.success(request, f'Booking #{booking.booking_id} {action}.')
+    return redirect('dashboard')
 
 
 def dashboard(request):
-    recent_bookings = (
-        Booking.objects.select_related('guest', 'room').order_by('-check_in_date')[:20]
-    )
-
-    total_rooms = Room.objects.count()
-    occupied_room_count = Room.objects.filter(status=RoomStatus.OCCUPIED).count()
-    occupancy_rate = round((occupied_room_count / total_rooms) * 100, 1) if total_rooms else 0
-
-    today = date.today()
-    bookings_this_month = Booking.objects.filter(
-        check_in_date__year=today.year, check_in_date__month=today.month
-    ).select_related('room__room_type')
-    booking_count_this_month = bookings_this_month.count()
-
-    average_stay_nights = 0
-    if booking_count_this_month:
-        total_nights = sum(booking.nights for booking in bookings_this_month)
-        average_stay_nights = round(total_nights / booking_count_this_month, 1)
+    today, total = date.today(), Room.objects.count()
+    occupied = Room.objects.filter(status=RoomStatus.OCCUPIED).count()
+    available = Room.objects.filter(status=RoomStatus.AVAILABLE).count()
+    rate = round((occupied / total) * 100, 1) if total else 0
+    mtd = list(Booking.objects.filter(check_in_date__year=today.year, check_in_date__month=today.month).exclude(status=BookingStatus.CANCELLED))
+    mtd_rev = sum((b.total_cost for b in mtd), 0)
+    avg_stay = round(sum(b.nights for b in mtd) / len(mtd), 1) if mtd else 0
 
     return render(request, 'dashboard.html', {
-        'bookings': recent_bookings,
-        'occupancy_rate': occupancy_rate,
-        'occupied_now': occupied_room_count,
-        'total_rooms': total_rooms,
-        'available_rooms': total_rooms - occupied_room_count,
-        'mtd_revenue': sum((booking.total_cost for booking in bookings_this_month), 0),
-        'mtd_bookings': booking_count_this_month,
-        'avg_stay': average_stay_nights,
+        'bookings': Booking.objects.select_related('guest', 'room').order_by('-check_in_date')[:20],
+        'occupancy_rate': rate, 'occupied_now': occupied, 'total_rooms': total,
+        'available_rooms': available, 'mtd_revenue': mtd_rev, 'mtd_bookings': len(mtd), 'avg_stay': avg_stay,
+        'kpi_cards': [
+            {'label': 'Occupancy rate', 'value': f'{rate}%', 'sub': f'{occupied} / {total} rooms occupied'},
+            {'label': 'Revenue (MTD)', 'value': _peso(mtd_rev), 'sub': f'{len(mtd)} bookings this month'},
+            {'label': 'Avg. stay length', 'value': avg_stay, 'sub': 'nights'},
+            {'label': 'Available rooms', 'value': available, 'sub': 'ready to book'},
+        ],
     })
 
 
 def create_booking(request):
-    if request.method != 'POST':
-        return render(request, 'create_booking.html', {'form': BookingForm()})
-
-    form = BookingForm(request.POST)
-    if not form.is_valid():
+    form = BookingForm(request.POST or None)
+    if request.method != 'POST' or not form.is_valid():
         return render(request, 'create_booking.html', {'form': form})
-
-    booking = form.save(commit=False)
-    booking.status = BookingStatus.RESERVED
-    booking.save()
-
-    booking.room.status = RoomStatus.RESERVED
-    booking.room.save()
+    with transaction.atomic():
+        booking = form.save(commit=False)
+        booking.status = BookingStatus.RESERVED
+        booking.save()
+        if booking.room.status == RoomStatus.AVAILABLE:
+            booking.room.status = RoomStatus.RESERVED
+            booking.room.save()
+    messages.success(request, f'Booking #{booking.booking_id} created.')
     return redirect('dashboard')
 
 
 def check_in(request, booking_id):
-    booking = get_object_or_404(Booking, booking_id=booking_id)
-
-    if request.method != 'POST':
-        return render(request, 'check_in.html', {'booking': booking})
-
-    booking.status = BookingStatus.CHECKED_IN
-    booking.save()
-    booking.room.status = RoomStatus.OCCUPIED
-    booking.room.save()
-    return redirect('dashboard')
+    return _transition(request, booking_id, BookingStatus.RESERVED, BookingStatus.CHECKED_IN, 'checked in', lambda b: (setattr(b.room, 'status', RoomStatus.OCCUPIED), b.room.save()))
 
 
 def check_out(request, booking_id):
-    booking = get_object_or_404(Booking, booking_id=booking_id)
-
     if request.method != 'POST':
-        return render(request, 'check_out.html', {
-            'booking': booking,
-            'nights': booking.nights,
-            'total': booking.total_cost,
-        })
+        booking = get_object_or_404(Booking.objects.select_related('guest', 'room'), booking_id=booking_id)
+        if booking.status != BookingStatus.CHECKED_IN:
+            messages.error(request, f'Booking #{booking.booking_id} cannot be checked out because it is {booking.status}.')
+            return redirect('dashboard')
+        return render(request, 'check_out.html', {'booking': booking, 'nights': booking.nights, 'total': booking.total_cost})
+    return _transition(request, booking_id, BookingStatus.CHECKED_IN, BookingStatus.COMPLETED, 'checked out', lambda b: _sync_room_status(b.room, b.booking_id))
 
-    booking.status = BookingStatus.COMPLETED
-    booking.save()
-    booking.room.status = RoomStatus.AVAILABLE
-    booking.room.save()
-    return redirect('dashboard')
+
+def cancel_booking(request, booking_id):
+    return _transition(request, booking_id, BookingStatus.RESERVED, BookingStatus.CANCELLED, 'cancelled', lambda b: b.room.status != RoomStatus.OCCUPIED and _sync_room_status(b.room, b.booking_id))
+
+
+def _render_report(request, slug, build_fn, spec):
+    raw = request.GET.get('year', '')
+    year = int(raw) if raw.isdigit() else date.today().year
+    report = build_fn(year)
+    cfg = spec(year, report)
+    cfg['chart_config'].update(elementId='reportChart', labels=[m['month'] for m in report['monthly_data']])
+    return render(request, 'report.html', {
+        'year': year, 'available_years': [date.today().year - 1, date.today().year],
+        'report_title': f'{slug.title()} Analytics {year}', 'pdf_filename': f'{slug}_report_{year}.pdf',
+        'chart_heading': f'Monthly {slug} trend', **report, **cfg,
+    })
 
 
 def occupancy_report(request):
-    year = _requested_year(request)
-    report = build_occupancy_report(year)
-
-    return render(request, 'occupancy_report.html', {
-        'year': year,
-        'available_years': _available_report_years(),
-        **report,
-        **_chart_color_context(OCCUPANCY_CHART_COLOR),
-        'chart_labels': json.dumps([row['month'] for row in report['monthly_data']]),
-        'chart_data': json.dumps([row['rate'] for row in report['monthly_data']]),
+    return _render_report(request, 'occupancy', build_occupancy_report, lambda year, r: {
+        'metric_heading': 'Occupancy rate', 'change_heading': 'MoM change', 'change_suffix': ' pts',
+        'kpi_cards': [
+            {'label': f'Average occupancy ({year})', 'value': f"{r['avg_occupancy']}%"},
+            {'label': 'Peak month', 'value': r['peak_month'], 'sub': f"{r['peak_rate']}% occupancy"},
+            {'label': f'Total bookings ({year})', 'value': r['total_bookings_year']},
+        ],
+        'table_rows': [{'month': m['month'], 'metric': f"{m['rate']}%", 'bookings': m['bookings'], 'change': m['mom_change']} for m in r['monthly_data']],
+        'chart_config': {'data': [m['rate'] for m in r['monthly_data']], 'label': 'Occupancy rate (%)', 'borderColor': '#0891b2', 'backgroundColor': 'rgba(8, 145, 178, 0.1)', 'maxValue': 100, 'unit': 'percent'},
     })
 
 
 def revenue_report(request):
-    year = _requested_year(request)
-    report = build_revenue_report(year)
-
-    return render(request, 'revenue_report.html', {
-        'year': year,
-        'available_years': _available_report_years(),
-        **report,
-        **_chart_color_context(REVENUE_CHART_COLOR),
-        'chart_labels': json.dumps([row['month'] for row in report['monthly_data']]),
-        'chart_data': json.dumps([float(row['revenue']) for row in report['monthly_data']]),
-    })
-
-
-def revenue_report_pdf(request):
-    year = _requested_year(request)
-    report = build_revenue_report(year)
-    monthly_data = report['monthly_data']
-
-    chart_image = make_line_chart(
-        [row['month'] for row in monthly_data],
-        [float(row['revenue']) for row in monthly_data],
-        'Revenue (PHP)', color=REVENUE_CHART_COLOR,
-    )
-
-    response = render_to_pdf('pdf/revenue_pdf.html', {
-        'year': year,
-        'monthly_data': monthly_data,
-        'total_revenue': report['total_revenue'],
-        'avg_monthly': report['avg_monthly'],
-        'best_month': max(monthly_data, key=lambda row: row['revenue']),
-        'chart_img': chart_image,
-        'generated_on': date.today().strftime('%B %d, %Y'),
-    })
-    response['Content-Disposition'] = f'attachment; filename="revenue_report_{year}.pdf"'
-    return response
-
-
-def occupancy_report_pdf(request):
-    year = _requested_year(request)
-    report = build_occupancy_report(year)
-    monthly_data = report['monthly_data']
-
-    chart_image = make_line_chart(
-        [row['month'] for row in monthly_data],
-        [row['rate'] for row in monthly_data],
-        'Occupancy (%)', color=OCCUPANCY_CHART_COLOR,
-    )
-
-    response = render_to_pdf('pdf/occupancy_pdf.html', {
-        'year': year,
-        'monthly_data': monthly_data,
-        'avg_occupancy': report['avg_occupancy'],
-        'peak_month': report['peak_month'],
-        'peak_rate': report['peak_rate'],
-        'total_rooms': report['total_rooms'],
-        'chart_img': chart_image,
-        'generated_on': date.today().strftime('%B %d, %Y'),
-    })
-    response['Content-Disposition'] = f'attachment; filename="occupancy_report_{year}.pdf"'
-    return response
+    def spec(year, r):
+        yoy = r['yoy_growth']
+        yoy_card = (
+            {'label': 'Year-over-year growth', 'value': f"{'▲' if yoy >= 0 else '▼'} {yoy}%", 'value_class': 'trend-up' if yoy >= 0 else 'trend-down'}
+            if yoy is not None else {'label': 'Year-over-year growth', 'value': 'No prior year data', 'value_class': 'kpi-sub'}
+        )
+        return {
+            'metric_heading': 'Revenue', 'change_heading': 'MoM growth', 'change_suffix': '%',
+            'kpi_cards': [{'label': f'Total revenue ({year})', 'value': _peso(r['total_revenue'])}, {'label': 'Avg. monthly revenue', 'value': _peso(r['avg_monthly'])}, yoy_card],
+            'table_rows': [{'month': m['month'], 'metric': _peso(m['revenue']), 'bookings': m['bookings'], 'change': m['mom_growth']} for m in r['monthly_data']],
+            'chart_config': {'data': [float(m['revenue']) for m in r['monthly_data']], 'label': 'Revenue (₱)', 'borderColor': '#2563eb', 'backgroundColor': 'rgba(37, 99, 235, 0.1)', 'unit': 'peso'},
+        }
+    return _render_report(request, 'revenue', build_revenue_report, spec)

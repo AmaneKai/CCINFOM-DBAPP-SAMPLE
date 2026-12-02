@@ -1,6 +1,7 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
+from django.contrib.messages import get_messages
 from django.test import Client, TestCase
 from django.urls import reverse
 
@@ -9,193 +10,227 @@ from .models import Booking, BookingStatus, Guest, Room, RoomStatus, RoomType, S
 from .reporting import build_occupancy_report, build_revenue_report, percent_change
 
 
-def create_room_type(type_code='STD', base_rate='1000.00'):
-    return RoomType.objects.create(
-        type_code=type_code, type_name='Standard', base_rate=Decimal(base_rate)
-    )
+def make_room_type(code='STD', rate='1000.00'):
+    return RoomType.objects.create(type_code=code, type_name='Standard', base_rate=Decimal(rate))
 
 
-def create_room(room_type, room_number='101', status=RoomStatus.AVAILABLE):
-    return Room.objects.create(room_number=room_number, room_type=room_type, floor=1, status=status)
+def make_room(rt, num='101', status=RoomStatus.AVAILABLE):
+    return Room.objects.create(room_number=num, room_type=rt, floor=1, status=status)
 
 
-def create_guest():
+def make_guest():
     return Guest.objects.create(last_name='Cruz', first_name='Ana', contact_number='0900000000')
 
 
-def create_booking(room, guest, check_in_date, check_out_date, status=BookingStatus.RESERVED):
-    return Booking.objects.create(
-        guest=guest, room=room, check_in_date=check_in_date,
-        check_out_date=check_out_date, status=status,
-    )
+def make_booking(room, guest, start, end, status=BookingStatus.RESERVED):
+    return Booking.objects.create(guest=guest, room=room, check_in_date=start, check_out_date=end, status=status)
 
 
-class BookingDomainLogicTests(TestCase):
+class BookingAndMathTests(TestCase):
     def setUp(self):
-        self.room_type = create_room_type(base_rate='1500.00')
-        self.room = create_room(self.room_type)
-        self.guest = create_guest()
+        self.rt = make_room_type(rate='1500.00')
+        self.room = make_room(self.rt)
+        self.guest = make_guest()
 
-    def test_nights_counts_full_days_between_check_in_and_check_out(self):
-        booking = create_booking(self.room, self.guest, date(2026, 1, 1), date(2026, 1, 4))
+    def test_nights_total_cost_and_booked_rate_snapshot(self):
+        b = make_booking(self.room, self.guest, date(2026, 1, 1), date(2026, 1, 4))
+        self.assertEqual((b.nights, b.total_cost), (3, Decimal('4500.00')))
+        self.assertEqual(make_booking(self.room, self.guest, date(2026, 1, 1), date(2026, 1, 1)).total_cost, Decimal('0.00'))
 
-        self.assertEqual(booking.nights, 3)
+        self.rt.base_rate = Decimal('2200.00')
+        self.rt.save()
+        b.refresh_from_db()
+        self.assertEqual((b.booked_rate, b.total_cost), (Decimal('1500.00'), Decimal('4500.00')))
+        b.status = BookingStatus.COMPLETED
+        b.save()
+        b.refresh_from_db()
+        self.assertEqual(b.booked_rate, Decimal('1500.00'))
 
-    def test_total_cost_multiplies_nights_by_room_type_base_rate(self):
-        booking = create_booking(self.room, self.guest, date(2026, 1, 1), date(2026, 1, 4))
-
-        self.assertEqual(booking.total_cost, Decimal('4500.00'))
-
-    def test_total_cost_is_zero_for_a_same_day_stay(self):
-        booking = create_booking(self.room, self.guest, date(2026, 1, 1), date(2026, 1, 1))
-
-        self.assertEqual(booking.total_cost, Decimal('0.00'))
-
-
-class PercentChangeTests(TestCase):
-    def test_returns_none_when_previous_value_is_zero(self):
-        self.assertIsNone(percent_change(current_value=100, previous_value=0))
-
-    def test_returns_none_when_previous_value_is_none(self):
-        self.assertIsNone(percent_change(current_value=100, previous_value=None))
-
-    def test_computes_rounded_percentage_change(self):
-        self.assertEqual(percent_change(current_value=150, previous_value=100), 50.0)
-
-    def test_computes_negative_percentage_change(self):
-        self.assertEqual(percent_change(current_value=50, previous_value=100), -50.0)
+    def test_percent_change_cases(self):
+        for cur, prev, expected in [(100, 0, None), (100, None, None), (150, 100, 50.0), (50, 100, -50.0)]:
+            with self.subTest(cur=cur, prev=prev):
+                self.assertEqual(percent_change(cur, prev), expected)
 
 
-class BuildRevenueReportTests(TestCase):
+class ReportingTests(TestCase):
     def setUp(self):
-        self.room_type = create_room_type(base_rate='1000.00')
-        self.room = create_room(self.room_type)
-        self.guest = create_guest()
+        self.rt = make_room_type(rate='1000.00')
+        self.guest = make_guest()
 
-    def test_month_with_no_bookings_has_zero_revenue(self):
-        report = build_revenue_report(2026)
+    def test_revenue_report_math_exclusions_snapshot_and_queries(self):
+        room = make_room(self.rt)
+        empty = build_revenue_report(2026)
+        self.assertEqual((empty['monthly_data'][0]['revenue'], empty['monthly_data'][0]['bookings']), (0, 0))
+        self.assertIsNone(empty['monthly_data'][0]['mom_growth'])
 
-        january_row = report['monthly_data'][0]
-        self.assertEqual(january_row['revenue'], 0)
-        self.assertEqual(january_row['bookings'], 0)
+        make_booking(room, self.guest, date(2026, 1, 1), date(2026, 1, 3))
+        make_booking(room, self.guest, date(2026, 2, 1), date(2026, 2, 2))
+        make_booking(room, self.guest, date(2026, 1, 5), date(2026, 1, 8), status=BookingStatus.CANCELLED)
+        self.rt.base_rate = Decimal('2500.00')
+        self.rt.save()
 
-    def test_total_revenue_sums_every_booking_in_the_year(self):
-        create_booking(self.room, self.guest, date(2026, 1, 1), date(2026, 1, 3))
-        create_booking(self.room, self.guest, date(2026, 2, 1), date(2026, 2, 2))
-
-        report = build_revenue_report(2026)
-
-        self.assertEqual(report['total_revenue'], Decimal('3000.00'))
-        self.assertEqual(report['total_bookings'], 2)
-
-    def test_month_over_month_growth_is_none_for_january(self):
-        report = build_revenue_report(2026)
-
-        self.assertIsNone(report['monthly_data'][0]['mom_growth'])
-
-    def test_yoy_growth_is_none_when_there_is_no_prior_year_data(self):
-        create_booking(self.room, self.guest, date(2026, 1, 1), date(2026, 1, 3))
-
-        report = build_revenue_report(2026)
-
+        with self.assertNumQueries(2):
+            report = build_revenue_report(2026)
+        self.assertEqual((report['total_revenue'], report['total_bookings']), (Decimal('3000.00'), 2))
+        self.assertEqual((report['monthly_data'][0]['revenue'], report['monthly_data'][0]['bookings']), (Decimal('2000.00'), 1))
         self.assertIsNone(report['yoy_growth'])
 
+    def test_occupancy_report_math_boundaries_exclusions_and_queries(self):
+        self.assertEqual(build_occupancy_report(2026)['avg_occupancy'], 0.0)
 
-class BuildOccupancyReportTests(TestCase):
-    def setUp(self):
-        self.room_type = create_room_type()
-        self.guest = create_guest()
+        r1 = make_room(self.rt, '101')
+        make_room(self.rt, '102')
+        make_booking(r1, self.guest, date(2026, 3, 1), date(2026, 3, 4))
+        make_booking(r1, self.guest, date(2026, 3, 10), date(2026, 3, 20), status=BookingStatus.CANCELLED)
+        with self.assertNumQueries(2):
+            rep = build_occupancy_report(2026)
+        self.assertEqual((rep['monthly_data'][2]['rate'], rep['monthly_data'][2]['bookings']), (round((3 / 62) * 100, 1), 1))
 
-    def test_occupancy_rate_uses_total_room_count_as_the_denominator(self):
-        create_room(self.room_type, room_number='101')
-        create_room(self.room_type, room_number='102')
-        create_booking(
-            Room.objects.get(room_number='101'), self.guest, date(2026, 3, 1), date(2026, 3, 2)
-        )
-
-        report = build_occupancy_report(2026)
-
-        march_row = report['monthly_data'][2]
-        self.assertEqual(march_row['rate'], 50.0)
-
-    def test_does_not_divide_by_zero_when_there_are_no_rooms(self):
-        report = build_occupancy_report(2026)
-
-        self.assertEqual(report['avg_occupancy'], 0.0)
+        Room.objects.filter(room_number='102').delete()
+        Booking.objects.all().delete()
+        make_booking(r1, self.guest, date(2026, 3, 30), date(2026, 4, 3))
+        make_booking(r1, self.guest, date(2026, 2, 1), date(2026, 3, 1))
+        rep2 = build_occupancy_report(2026)
+        self.assertEqual(rep2['monthly_data'][1]['rate'], 100.0)
+        self.assertEqual(rep2['monthly_data'][2]['rate'], round((2 / 31) * 100, 1))
+        self.assertEqual(rep2['monthly_data'][3]['rate'], round((2 / 30) * 100, 1))
 
 
 class BookingFormTests(TestCase):
     def setUp(self):
-        self.room_type = create_room_type()
-        self.available_room = create_room(self.room_type, room_number='101')
-        self.occupied_room = create_room(
-            self.room_type, room_number='102', status=RoomStatus.OCCUPIED
-        )
-        self.guest = create_guest()
+        self.rt = make_room_type()
+        self.r1 = make_room(self.rt, '101')
+        self.r2 = make_room(self.rt, '102', status=RoomStatus.OCCUPIED)
+        self.guest = make_guest()
         self.staff = Staff.objects.create(last_name='Reyes', first_name='Jon', position='Clerk')
 
-    def _form_data(self, **overrides):
-        data = {
-            'guest': self.guest.guest_id,
-            'room': self.available_room.room_number,
-            'staff': self.staff.staff_id,
-            'check_in_date': '2026-08-01',
-            'check_out_date': '2026-08-03',
-        }
-        data.update(overrides)
-        return data
+    def _data(self, **kw):
+        return {'guest': self.guest.pk, 'room': self.r1.pk, 'staff': self.staff.pk,
+                'check_in_date': '2026-08-01', 'check_out_date': '2026-08-03', **kw}
 
-    def test_valid_data_is_accepted(self):
-        form = BookingForm(data=self._form_data())
+    def test_date_range_and_overlap_validation(self):
+        self.assertTrue(BookingForm(data=self._data()).is_valid())
+        bad_dates = BookingForm(data=self._data(check_out_date='2026-08-01'))
+        self.assertFalse(bad_dates.is_valid())
+        self.assertIn('check_out_date', bad_dates.errors)
 
-        self.assertTrue(form.is_valid())
+        make_booking(self.r1, self.guest, date(2026, 8, 2), date(2026, 8, 5), status=BookingStatus.RESERVED)
+        overlap_res = BookingForm(data=self._data())
+        self.assertFalse(overlap_res.is_valid())
+        self.assertIn('room', overlap_res.errors)
 
-    def test_rejects_check_out_on_or_before_check_in(self):
-        form = BookingForm(data=self._form_data(check_out_date='2026-08-01'))
+        make_booking(self.r2, self.guest, date(2026, 8, 1), date(2026, 8, 4), status=BookingStatus.CHECKED_IN)
+        overlap_in = BookingForm(data=self._data(room=self.r2.pk, check_in_date='2026-08-03', check_out_date='2026-08-05'))
+        self.assertFalse(overlap_in.is_valid())
+        self.assertIn('room', overlap_in.errors)
+        self.assertTrue(BookingForm(data=self._data(room=self.r2.pk, check_in_date='2026-08-04', check_out_date='2026-08-06')).is_valid())
 
-        self.assertFalse(form.is_valid())
-        self.assertIn('check_out_date', form.errors)
-
-    def test_rejects_a_room_that_is_not_available(self):
-        form = BookingForm(data=self._form_data(room=self.occupied_room.room_number))
-
-        self.assertFalse(form.is_valid())
-        self.assertIn('room', form.errors)
+        r3 = make_room(self.rt, '103')
+        make_booking(r3, self.guest, date(2026, 8, 1), date(2026, 8, 3), status=BookingStatus.CANCELLED)
+        make_booking(r3, self.guest, date(2026, 8, 1), date(2026, 8, 3), status=BookingStatus.COMPLETED)
+        self.assertTrue(BookingForm(data=self._data(room=r3.pk)).is_valid())
 
 
-class ReportPageRenderingTests(TestCase):
-    """Guards the JSON/chart serialization boundary, not just the pure report math."""
-
+class WorkflowAndViewTests(TestCase):
     def setUp(self):
         self.client = Client()
-        room_type = create_room_type(base_rate='1000.00')
-        room = create_room(room_type)
-        guest = create_guest()
-        create_booking(room, guest, date(2026, 1, 1), date(2026, 1, 3))
+        self.rt = make_room_type(rate='1500.00')
+        self.room = make_room(self.rt, '101')
+        self.guest = make_guest()
+        self.staff = Staff.objects.create(last_name='Reyes', first_name='Jon', position='Clerk')
 
-    def test_revenue_report_page_renders_with_bookings_present(self):
-        response = self.client.get(reverse('revenue_report'), {'year': '2026'})
+    def _post_booking(self, start, end):
+        return self.client.post(reverse('create_booking'), {
+            'guest': self.guest.pk, 'room': self.room.pk, 'staff': self.staff.pk,
+            'check_in_date': start, 'check_out_date': end,
+        })
 
-        self.assertEqual(response.status_code, 200)
+    def test_create_booking_room_status_rules(self):
+        self.assertRedirects(self._post_booking('2026-08-10', '2026-08-12'), reverse('dashboard'))
+        self.room.refresh_from_db()
+        self.assertEqual(self.room.status, RoomStatus.RESERVED)
 
-    def test_revenue_report_pdf_renders_with_bookings_present(self):
-        response = self.client.get(reverse('revenue_report_pdf'), {'year': '2026'})
+        self.room.status = RoomStatus.OCCUPIED
+        self.room.save()
+        make_booking(self.room, self.guest, date(2026, 8, 1), date(2026, 8, 3), status=BookingStatus.CHECKED_IN)
+        self.assertRedirects(self._post_booking('2026-08-20', '2026-08-22'), reverse('dashboard'))
+        self.room.refresh_from_db()
+        self.assertEqual(self.room.status, RoomStatus.OCCUPIED)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response['Content-Type'], 'application/pdf')
+    def test_check_in_and_check_out_guards_and_room_updates(self):
+        self.room.status = RoomStatus.RESERVED
+        self.room.save()
+        b1 = make_booking(self.room, self.guest, date(2026, 8, 1), date(2026, 8, 3), status=BookingStatus.RESERVED)
 
-    def test_occupancy_report_page_renders_with_bookings_present(self):
-        response = self.client.get(reverse('occupancy_report'), {'year': '2026'})
+        resp_block_out = self.client.post(reverse('check_out', args=[b1.pk]), follow=True)
+        self.assertTrue(any('cannot be checked out' in str(m) for m in get_messages(resp_block_out.wsgi_request)))
 
-        self.assertEqual(response.status_code, 200)
+        self.assertRedirects(self.client.post(reverse('check_in', args=[b1.pk])), reverse('dashboard'))
+        b1.refresh_from_db()
+        self.room.refresh_from_db()
+        self.assertEqual((b1.status, self.room.status), (BookingStatus.CHECKED_IN, RoomStatus.OCCUPIED))
 
-    def test_occupancy_report_pdf_renders_with_bookings_present(self):
-        response = self.client.get(reverse('occupancy_report_pdf'), {'year': '2026'})
+        b2 = make_booking(self.room, self.guest, date(2026, 8, 10), date(2026, 8, 12), status=BookingStatus.RESERVED)
+        self.assertRedirects(self.client.post(reverse('check_out', args=[b1.pk])), reverse('dashboard'))
+        b1.refresh_from_db()
+        self.room.refresh_from_db()
+        self.assertEqual((b1.status, self.room.status), (BookingStatus.COMPLETED, RoomStatus.RESERVED))
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response['Content-Type'], 'application/pdf')
+        resp_block_in = self.client.post(reverse('check_in', args=[b1.pk]), follow=True)
+        self.assertTrue(any('cannot be checked in' in str(m) for m in get_messages(resp_block_in.wsgi_request)))
 
-    def test_report_pages_fall_back_to_the_current_year_on_a_malformed_year_param(self):
-        response = self.client.get(reverse('revenue_report'), {'year': 'not-a-year'})
+        b2.status = BookingStatus.CHECKED_IN
+        b2.save()
+        self.room.status = RoomStatus.OCCUPIED
+        self.room.save()
+        self.assertRedirects(self.client.post(reverse('check_out', args=[b2.pk])), reverse('dashboard'))
+        self.room.refresh_from_db()
+        self.assertEqual(self.room.status, RoomStatus.AVAILABLE)
 
-        self.assertEqual(response.status_code, 200)
+    def test_cancel_booking_guards_and_room_updates(self):
+        self.room.status = RoomStatus.RESERVED
+        self.room.save()
+        b1 = make_booking(self.room, self.guest, date(2026, 8, 1), date(2026, 8, 3), status=BookingStatus.RESERVED)
+        b2 = make_booking(self.room, self.guest, date(2026, 8, 10), date(2026, 8, 12), status=BookingStatus.RESERVED)
+
+        self.client.post(reverse('cancel_booking', args=[b1.pk]))
+        b1.refresh_from_db()
+        self.room.refresh_from_db()
+        self.assertEqual((b1.status, self.room.status), (BookingStatus.CANCELLED, RoomStatus.RESERVED))
+
+        self.client.post(reverse('cancel_booking', args=[b2.pk]))
+        self.room.refresh_from_db()
+        self.assertEqual(self.room.status, RoomStatus.AVAILABLE)
+
+        self.room.status = RoomStatus.OCCUPIED
+        self.room.save()
+        active = make_booking(self.room, self.guest, date(2026, 9, 1), date(2026, 9, 3), status=BookingStatus.CHECKED_IN)
+        future = make_booking(self.room, self.guest, date(2026, 9, 10), date(2026, 9, 12), status=BookingStatus.RESERVED)
+
+        self.client.post(reverse('cancel_booking', args=[future.pk]))
+        self.room.refresh_from_db()
+        self.assertEqual(self.room.status, RoomStatus.OCCUPIED)
+
+        resp_block = self.client.post(reverse('cancel_booking', args=[active.pk]), follow=True)
+        active.refresh_from_db()
+        self.assertEqual(active.status, BookingStatus.CHECKED_IN)
+        self.assertTrue(any('cannot be cancelled' in str(m) for m in get_messages(resp_block.wsgi_request)))
+
+    def test_dashboard_metrics_and_report_pages(self):
+        make_room(self.rt, '102', status=RoomStatus.RESERVED)
+        make_room(self.rt, '103', status=RoomStatus.OCCUPIED)
+        month_start = date.today().replace(day=1)
+        make_booking(self.room, self.guest, month_start, month_start + timedelta(days=2), status=BookingStatus.COMPLETED)
+        make_booking(self.room, self.guest, month_start + timedelta(days=5), month_start + timedelta(days=10), status=BookingStatus.CANCELLED)
+
+        dash = self.client.get(reverse('dashboard'))
+        self.assertEqual(dash.status_code, 200)
+        self.assertEqual(dash.context['available_rooms'], 1)
+        self.assertEqual((dash.context['mtd_revenue'], dash.context['mtd_bookings'], dash.context['avg_stay']), (Decimal('3000.00'), 1, 2.0))
+
+        for name in ('revenue_report', 'occupancy_report'):
+            resp = self.client.get(reverse(name), {'year': '2026'})
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, 'id="report-content"')
+            self.assertContains(resp, 'downloadReportPdf')
+        self.assertEqual(self.client.get(reverse('revenue_report'), {'year': 'not-a-year'}).status_code, 200)

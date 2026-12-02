@@ -1,47 +1,22 @@
 {% extends "base.html" %}
-{% load hotel_extras %}
 {% block content %}
 <div class="page-title">Dashboard</div>
-
 <div class="row g-3 mb-4">
-  <div class="col-md-3">
-    <div class="kpi-card">
-      <div class="kpi-label">Occupancy rate</div>
-      <div class="kpi-value">{{ occupancy_rate }}%</div>
-      <div class="kpi-sub">{{ occupied_now }} / {{ total_rooms }} rooms occupied</div>
+  {% for card in kpi_cards %}
+    <div class="col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label">{{ card.label }}</div>
+        <div class="kpi-value">{{ card.value }}</div>
+        <div class="kpi-sub">{{ card.sub }}</div>
+      </div>
     </div>
-  </div>
-  <div class="col-md-3">
-    <div class="kpi-card">
-      <div class="kpi-label">Revenue (MTD)</div>
-      <div class="kpi-value">{{ mtd_revenue|peso }}</div>
-      <div class="kpi-sub">{{ mtd_bookings }} bookings this month</div>
-    </div>
-  </div>
-  <div class="col-md-3">
-    <div class="kpi-card">
-      <div class="kpi-label">Avg. stay length</div>
-      <div class="kpi-value">{{ avg_stay }}</div>
-      <div class="kpi-sub">nights</div>
-    </div>
-  </div>
-  <div class="col-md-3">
-    <div class="kpi-card">
-      <div class="kpi-label">Available rooms</div>
-      <div class="kpi-value">{{ available_rooms }}</div>
-      <div class="kpi-sub">ready to book</div>
-    </div>
-  </div>
+  {% endfor %}
 </div>
-
 <div class="panel">
   <h5>Recent bookings</h5>
   <table class="table">
     <thead>
-      <tr>
-        <th>ID</th><th>Guest</th><th>Room</th>
-        <th>Check-in</th><th>Check-out</th><th>Status</th><th></th>
-      </tr>
+      <tr><th>ID</th><th>Guest</th><th>Room</th><th>Check-in</th><th>Check-out</th><th>Status</th><th></th></tr>
     </thead>
     <tbody>
       {% for booking in bookings %}
@@ -54,13 +29,16 @@
         <td><span class="badge-status badge-{{ booking.status }}">{{ booking.status }}</span></td>
         <td>
           {% if booking.status == 'reserved' %}
-            <a href="{% url 'check_in' booking.booking_id %}" class="btn btn-sm btn-success">
-              Check in
-            </a>
+            <div class="d-flex gap-1">
+              <form method="post" action="{% url 'check_in' booking.booking_id %}" class="d-inline">
+                {% csrf_token %}<button type="submit" class="btn btn-sm btn-success">Check in</button>
+              </form>
+              <form method="post" action="{% url 'cancel_booking' booking.booking_id %}" class="d-inline">
+                {% csrf_token %}<button type="submit" class="btn btn-sm btn-outline-danger">Cancel</button>
+              </form>
+            </div>
           {% elif booking.status == 'checked-in' %}
-            <a href="{% url 'check_out' booking.booking_id %}" class="btn btn-sm btn-warning">
-              Check out
-            </a>
+            <a href="{% url 'check_out' booking.booking_id %}" class="btn btn-sm btn-warning">Check out</a>
           {% endif %}
         </td>
       </tr>

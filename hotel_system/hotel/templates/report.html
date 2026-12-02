@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% load static %}
+{% block content %}
+<div class="d-flex justify-content-end gap-2 align-items-center mb-3">
+  <form method="get" class="mb-0">
+    <select name="year" class="form-select" onchange="this.form.submit()">
+      {% for y in available_years %}
+        <option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>
+      {% endfor %}
+    </select>
+  </form>
+  <button type="button" class="btn-export" onclick="downloadReportPdf('{{ pdf_filename }}')">Download PDF</button>
+</div>
+
+<div id="report-content">
+  <div class="page-title">{{ report_title }}</div>
+  <div class="row g-3 mb-4">
+    {% for card in kpi_cards %}
+      <div class="col-md-4">
+        <div class="kpi-card">
+          <div class="kpi-label">{{ card.label }}</div>
+          <div class="kpi-value {{ card.value_class|default:'' }}">{{ card.value }}</div>
+          {% if card.sub %}<div class="kpi-sub">{{ card.sub }}</div>{% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+  <div class="panel mb-4">
+    <h5>{{ chart_heading }}</h5>
+    <canvas id="reportChart" height="70"></canvas>
+  </div>
+  <div class="panel">
+    <h5>Monthly breakdown</h5>
+    <table class="table">
+      <thead><tr><th>Month</th><th>{{ metric_heading }}</th><th>Bookings</th><th>{{ change_heading }}</th></tr></thead>
+      <tbody>
+        {% for row in table_rows %}
+        <tr>
+          <td>{{ row.month }}</td>
+          <td>{{ row.metric }}</td>
+          <td>{{ row.bookings }}</td>
+          <td>
+            {% if row.change != None %}
+              <span class="{% if row.change >= 0 %}trend-up{% else %}trend-down{% endif %}">
+                {% if row.change >= 0 %}▲{% else %}▼{% endif %} {{ row.change }}{{ change_suffix }}
+              </span>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{{ chart_config|json_script:"chart-config" }}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.14.0/dist/html2pdf.bundle.min.js"></script>
+<script src="{% static 'js/reports.js' %}"></script>
+<script>renderTrendChart(JSON.parse(document.getElementById('chart-config').textContent));</script>
+{% endblock %}

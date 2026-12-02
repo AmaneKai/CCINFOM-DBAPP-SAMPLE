@@ -1,9 +1,6 @@
-from typing import cast
-
 from django import forms
-from django.forms import ModelChoiceField
 
-from .models import Booking, RoomStatus
+from .models import Booking, BookingStatus
 
 
 class BookingForm(forms.ModelForm):
@@ -11,32 +8,25 @@ class BookingForm(forms.ModelForm):
         model = Booking
         fields = ['guest', 'room', 'staff', 'check_in_date', 'check_out_date']
         widgets = {
-            'guest': forms.Select(attrs={'class': 'form-select'}),
-            'room': forms.Select(attrs={'class': 'form-select'}),
-            'staff': forms.Select(attrs={'class': 'form-select'}),
-            'check_in_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}),
-            'check_out_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}),
+            **{f: forms.Select(attrs={'class': 'form-select'}) for f in ('guest', 'room', 'staff')},
+            **{f: forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}) for f in ('check_in_date', 'check_out_date')},
         }
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Restricting the queryset to available rooms also makes Django reject,
-        # at validation time, a room that was booked by someone else between
-        # page load and submit - closing the race window a plain FK save would miss.
-        room_field = cast(ModelChoiceField, self.fields['room'])
-        assert room_field.queryset is not None, 'ModelForm did not build a room queryset'
-        room_field.queryset = room_field.queryset.filter(status=RoomStatus.AVAILABLE)
-        room_field.error_messages['invalid_choice'] = 'That room is no longer available.'
-
     def clean(self):
-        cleaned_data = super().clean() or {}
-        check_in_date = cleaned_data.get('check_in_date')
-        check_out_date = cleaned_data.get('check_out_date')
-
-        if not check_in_date or not check_out_date:
-            return cleaned_data
-
-        if check_out_date <= check_in_date:
+        cleaned = super().clean() or {}
+        room, check_in, check_out = cleaned.get('room'), cleaned.get('check_in_date'), cleaned.get('check_out_date')
+        if not check_in or not check_out:
+            return cleaned
+        if check_out <= check_in:
             self.add_error('check_out_date', 'Check-out date must be after the check-in date.')
-
-        return cleaned_data
+            return cleaned
+        if room:
+            qs = Booking.objects.filter(
+                room=room, status__in=[BookingStatus.RESERVED, BookingStatus.CHECKED_IN],
+                check_in_date__lt=check_out, check_out_date__gt=check_in,
+            )
+            if self.instance.pk:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                self.add_error('room', 'This room is already booked for the selected dates.')
+        return cleaned

@@ -1,155 +1,130 @@
 # CCINFOM DB App Sample Hotel Management System
 
-> **What this is:** A sample/reference implementation of a CCINFOM Database Application
-> Project (records management + transactions + reports on top of MySQL). This is **not**
-> an official template from the department it's a worked example built to show one way
-> of satisfying the proposal guidelines end-to-end, from schema design to a working
-> front end with exportable reports.
->
-> This README assumes **zero prior web development or Python experience.** If you've
-> never run a Python project or touched a database before, you should still be able to
-> follow this start to finish. Take it slow, run one command at a time, and read the
-> "what this does" notes if a step doesn't make sense.
->
-> Don't just copy the domain (hotel bookings) for your own group project the point is
-> to see the *pattern* (core records -> transactions -> aggregated reports) so you can
-> apply it to whatever your group actually chooses.
+This repository contains a sample Django hotel management app that uses MySQL.
+The app shows one complete pattern for a CCINFOM database project.
+It combines core records, multi-table transactions, and monthly reports with PDF export.
 
----
+You do not need prior Python or web experience to follow this guide.
+Follow each numbered step in order.
+Run one command at a time.
+Apply this pattern to your own group topic instead of copying the hotel topic.
 
 ## Table of contents
 
-- [A few concepts before you start](#a-few-concepts-before-you-start)
+- [Concepts before you start](#concepts-before-you-start)
 - [Stack](#stack)
 - [Why this stack](#why-this-stack)
 - [Project structure](#project-structure)
 - [Database schema](#database-schema)
-- [Setup & installation (step by step)](#setup--installation-step-by-step)
-- [Running the project](#running-the-project)
-- [Features implemented](#features-implemented)
-- [How this maps to the proposal guidelines](#how-this-maps-to-the-proposal-guidelines)
-- [Troubleshooting common errors](#troubleshooting-common-errors)
+- [Business rules](#business-rules)
+- [Setup and installation](#setup-and-installation)
+- [Run the app](#run-the-app)
+- [Features](#features)
+- [Proposal guidelines mapping](#proposal-guidelines-mapping)
+- [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
 
----
+## Concepts before you start
 
-## A few concepts before you start
+Read these terms before you run the setup commands.
 
-If any of these words are new to you, read this section first — it'll make the setup
-steps much less confusing.
-
-- **Python:** the programming language this whole project is written in. You need it
-  installed on your computer before anything else works.
-- **Django:** a "framework" (a big pre-written toolkit) for building web apps in
-  Python. Instead of writing a website from scratch, Django gives you a lot of it for
-  free — including an entire admin panel for managing database records.
-- **MySQL / MariaDB:** the actual database software that stores your data on disk.
-  MariaDB is basically MySQL with a different name (long story) — it's what this
-  project uses locally since it's easier to install. Your course requires MySQL syntax,
-  and MariaDB speaks the same language, so this works fine.
-- **Virtual environment (venv):** a self-contained folder that holds a project's
-  Python packages, separate from the rest of your computer. This avoids one project's
-  dependencies breaking another project's dependencies. You'll create one before
-  installing anything.
-- **Environment variables / `.env` file:** instead of typing secrets (like your
-  database password) directly into a Python file that gets committed to git, they're
-  kept in a separate `.env` file on your own machine that git is told to ignore. Django
-  reads that file on startup. You'll create your own `.env` in a later step.
-- **Migration:** Django's way of turning your Python code (`models.py`) into actual
-  SQL `CREATE TABLE` statements in your database. You write Python, Django writes the
-  SQL for you.
-- **Terminal / command line:** the black text-only window where you type commands.
-  Every instruction below with a gray code box is something you type into the terminal
-  and press Enter on.
-
----
+- **Python**: Python is the programming language for this app. Install Python 3.12 or newer on your computer first.
+- **Django**: Django is a Python web framework that provides routing, forms, database tools, and an admin panel.
+- **MySQL and MariaDB**: MySQL and MariaDB store the app tables on disk. Both database servers use compatible SQL commands.
+- **uv**: `uv` is a Python package manager that installs dependencies and manages your virtual environment.
+- **Virtual environment**: A virtual environment is an isolated folder that holds Python packages for one project.
+- **Environment file (`.env`)**: A `.env` file stores local settings, such as your database password, outside your Git history.
+- **Migration**: A migration is a Python file that tells Django how to create or change database tables.
+- **Terminal**: The terminal is the text window where you type commands and read command output.
 
 ## Stack
 
 | Layer | Technology |
 |---|---|
-| Language | Python 3.10+ |
+| Language | Python 3.12 or newer |
 | Web framework | Django 6.0 |
-| Database | MySQL / MariaDB |
-| DB driver | `mysqlclient` |
-| Config / secrets | `.env` file via `python-dotenv` |
-| Records management UI | Django Admin (built-in, no code needed) |
-| Custom UI (transactions, reports) | Django templates + Bootstrap 5 |
-| Charts (in-browser) | Chart.js |
-| Charts (in PDF) | Matplotlib (rendered server-side to an image) |
-| PDF generation | xhtml2pdf |
-| Package management | `pip` |
-| Static type checking (optional, dev-only) | `mypy` + `django-stubs` |
+| Database | MySQL or MariaDB |
+| Database driver | `PyMySQL` |
+| Environment config | `.env` file via `python-dotenv` |
+| Admin panel | Django Admin with `django-unfold` |
+| Custom pages | Django templates and Bootstrap 5 |
+| In-browser charts | Chart.js |
+| Browser PDF export | `html2pdf.js` |
+| Package manager | `uv` |
 
 ## Why this stack
 
-**Django, instead of writing everything from scratch:**
-The DB App project is graded heavily on database design and how well the data is
-represented to the user not on how much frontend code you personally hand-wrote.
-Django Admin gives full CRUD (add/edit/delete/list/search/filter) for every table **for
-free**, generated straight from the schema in `models.py`. That covers the entire
-"records management" section of the proposal with almost no UI code, leaving more time
-to get the schema and reporting logic right.
+Django Admin with `django-unfold` builds full record management pages without custom frontend code.
+The CCINFOM rubric grades database design and data accuracy more than hand-coded admin forms.
+Django reads `models.py` and creates add, edit, delete, search, and filter pages automatically.
+The `django-unfold` theme gives Django Admin a clean layout with minimal configuration.
 
-**MySQL/MariaDB:**
-Required by the course. MariaDB was used locally since it's the actively maintained,
-Arch-repo-available, drop-in-compatible option (`mysql` itself was pulled from Arch's
-official package repos a while back MariaDB is the fork everyone uses instead).
+MySQL or MariaDB meets the course database requirement.
+`PyMySQL` connects Django to MySQL with pure Python code.
+You do not need C compilers or native MySQL headers to install `PyMySQL`.
 
-**Bootstrap for custom pages:**
-Transactions and reports need real logic Django Admin can't generate automatically
-(multi-step booking/check-in/check-out flows, aggregated monthly reports). Bootstrap
-gives these pages a clean, professional look without writing custom CSS from scratch.
+`uv` keeps Python versions and package versions identical across every teammate's computer.
+One `uv sync` command creates the virtual environment and installs every package in `uv.lock`.
 
-**Matplotlib for PDF charts, Chart.js for in-browser charts:**
-The PDF export tool (xhtml2pdf) can't run JavaScript, so the interactive Chart.js
-graphs you see in the browser don't carry over into a downloaded PDF. Instead, charts
-for PDF export are pre-drawn as image files (using Matplotlib, a Python charting
-library) and embedded directly into the PDF like a picture.
+Bootstrap 5 styles the custom transaction and report pages quickly.
+Multi-step booking flows and monthly reports need custom pages beyond Django Admin.
+
+Chart.js and `html2pdf.js` keep charts and PDF exports inside the browser.
+Chart.js draws interactive monthly trend charts directly on each report page.
+`html2pdf.js` exports the report section, including the chart and peso sign, to a PDF file.
 
 ## Project structure
 
-```
-hotel_system/
-├── hotel/                      ← the main app (all the actual logic lives here)
-│   ├── migrations/             ← auto-generated database schema history
-│   ├── static/                 ← custom CSS and JS files
-│   ├── templates/               ← HTML pages (dashboard, forms, reports, PDFs)
-│   ├── templatetags/            ← custom template helper functions (e.g. currency formatting)
-│   ├── models.py                 ← DATABASE SCHEMA — start reading here
-│   ├── admin.py                  ← registers models with Django Admin (records UI)
-│   ├── forms.py                  ← input forms for transactions
-│   ├── views.py                  ← page logic: dashboard, transactions, reports
-│   ├── reporting.py               ← report data calculation logic
-│   ├── report_charts.py           ← Matplotlib chart generation for PDFs
-│   ├── pdf_rendering.py           ← turns HTML templates into PDF files
-│   └── urls.py                    ← maps URLs (like /reports/revenue/) to view functions
-├── hotel_system/                 ← project-level configuration (not the app itself)
-│   ├── settings.py               ← reads DB connection info / secrets from .env
-│   └── urls.py                   ← top-level routing, includes hotel/urls.py
-├── manage.py                     ← the command you run to do almost everything
-├── seed_data.sql                 ← sample data to fill your database with
-├── .env.example                   ← template for your local environment config
-├── .env                            ← your actual local secrets — you create this,
-│                                      it's gitignored and never committed (Setup step 7)
-├── mypy.ini                        ← optional static type-checking config
-├── requirements.txt               ← list of Python packages this project needs
-└── requirements-dev.txt            ← adds mypy/django-stubs on top of requirements.txt
-```
+Read `hotel_system/hotel/models.py` first to understand the entire app.
+Every view, form, admin page, and report reads or writes the five models in that file.
 
-**If you only read one file to understand the whole system, read `models.py` first**
-everything else exists to display, filter, or report on the data it defines.
+```text
+hotel_system/
+├── hotel/
+│   ├── migrations/              Django database migration files
+│   ├── static/
+│   │   ├── css/
+│   │   │   └── custom.css       Layout, card, and booking status badge styles
+│   │   └── js/
+│   │       └── reports.js       Chart.js line chart and html2pdf.js export helpers
+│   ├── templates/
+│   │   ├── base.html            Shared sidebar layout and status messages
+│   │   ├── check_out.html       Final bill confirmation page before check-out
+│   │   ├── create_booking.html  New booking form page
+│   │   ├── dashboard.html       Live metrics and recent bookings table
+│   │   └── report.html          Shared occupancy and revenue report template
+│   ├── admin.py                 Registers all five models with django-unfold
+│   ├── forms.py                 Booking validation and date overlap checks
+│   ├── models.py                Five database tables and domain methods
+│   ├── reporting.py             Occupancy and revenue report queries
+│   ├── tests.py                 Automated tests for models, forms, views, and reports
+│   └── views.py                 Dashboard, transaction, and report views
+├── hotel_system/
+│   ├── __init__.py              Configures PyMySQL as the MySQL driver
+│   ├── settings.py              Reads settings from .env with local defaults
+│   └── urls.py                  Routes for Django Admin and the hotel app
+├── .env.example                 Template for local environment variables
+├── manage.py                    Django command runner
+├── pyproject.toml               Project metadata and dependency list
+├── seed_data.sql                Sample SQL data for all five tables
+└── uv.lock                      Locked package versions for uv
+```
 
 ## Database schema
 
-5 tables, normalized to 3rd Normal Form (3NF):
+The database contains five tables in Third Normal Form (3NF).
+Third Normal Form means each non-key column depends only on the table's primary key.
+A primary key (PK) uniquely identifies each row in a table.
+A foreign key (FK) links a row in one table to a primary key in another table.
 
-- **RoomType** — `type_code (PK)`, `type_name`, `base_rate`
-- **Room** — `room_number (PK)`, `room_type_id (FK → RoomType.type_code)`, `floor`, `status`
-- **Guest** — `guest_id (PK)`, `last_name`, `first_name`, `contact_number`
-- **Staff** — `staff_id (PK)`, `last_name`, `first_name`, `position`
-- **Booking** — `booking_id (PK)`, `guest_id (FK)`, `room_id (FK)`, `staff_id (FK, nullable)`,
-  `check_in_date`, `check_out_date`, `status`
+- **RoomType**: This table stores `type_code` (PK), `type_name`, and `base_rate`.
+- **Room**: This table stores `room_number` (PK), `room_type_id` (FK), `floor`, and `status`.
+- **Guest**: This table stores `guest_id` (PK), `last_name`, `first_name`, and `contact_number`.
+- **Staff**: This table stores `staff_id` (PK), `last_name`, `first_name`, and `position`.
+- **Booking**: This table stores `booking_id` (PK), `guest_id` (FK), `room_id` (FK), `staff_id` (FK, nullable), `check_in_date`, `check_out_date`, `booked_rate`, and `status`.
+
+Valid `Room.status` values include `available`, `occupied`, and `reserved`.
+Valid `Booking.status` values include `reserved`, `checked-in`, `completed`, and `cancelled`.
 
 ### Entity-relationship diagram
 
@@ -190,266 +165,259 @@ erDiagram
         int staff_id FK "nullable"
         date check_in_date
         date check_out_date
+        decimal booked_rate
         string status
     }
 ```
 
-Reading the diagram: `||` means "exactly one," `o{` means "zero or many," and `|o` means
-"zero or one." So `ROOMTYPE ||--o{ ROOM` reads as "one RoomType categorizes zero or many
-Rooms, and every Room belongs to exactly one RoomType." The `STAFF |o--o{ BOOKING` line
-is the one exception a Booking is allowed to have **no** staff member attached
-(`on_delete=SET_NULL` in `models.py`), so if a staff record is ever deleted, their past
-bookings survive with `staff_id` set to `NULL` instead of being deleted too. Every other
-foreign key uses `CASCADE` (delete the guest → their bookings go too) or `PROTECT`
-(can't delete a RoomType while a Room still references it).
+In this diagram, `||` means exactly one.
+The symbol `o{` means zero or many, and `|o` means zero or one.
+One `RoomType` categorizes zero or many `Room` rows.
+Each `Room` belongs to one `RoomType`.
+One `Staff` member handles zero or many `Booking` rows, while a `Booking` may have no staff member.
 
-**Design notes (why it's shaped this way):**
-- `base_rate` lives on `RoomType`, not on `Room` directly — this way, changing the
-  Deluxe rate updates it everywhere at once instead of you having to hunt down every
-  individual Deluxe room and edit it manually. Storing it per-room would have been a
-  normalization violation (a "transitive dependency," if you've covered that term yet).
-- `Booking` is the **transaction table** — it ties together Guest, Room, and Staff. It's
-  intentionally separate from the "core record" tables, matching the distinction your
-  proposal guidelines draw between records management and transactions.
-- Revenue (`nights × rate`) is calculated live in report queries rather than saved as a
-  permanent column on `Booking` — this avoids storing a number that could go stale if a
-  room's rate changes after the booking was made.
+Django protects related data with explicit delete rules in `models.py`.
+Deleting a `Staff` record sets `Booking.staff` to `NULL` so past booking records stay intact.
+Deleting a `RoomType` fails when any `Room` still references that `RoomType`.
+Deleting a `Guest` or `Room` also deletes its related `Booking` rows.
 
-## Setup & installation (step by step)
+### Schema design notes
 
-Go through these in order. Don't skip ahead even if a step looks optional.
+`RoomType` stores `base_rate` instead of `Room` to keep 3NF intact.
+If `Room` stored `base_rate`, every room of the same room type would repeat that price.
+Updating one `RoomType.base_rate` updates the current price for every room of that room type.
 
-### 1. Install Python
+Storing `booked_rate` on `Booking` protects past revenue reports without breaking 3NF.
+`RoomType.base_rate` stores the current nightly price of a room type.
+`Booking.booked_rate` stores the agreed nightly price when staff create the booking.
+Those two columns record two different facts rather than duplicate copies of one fact.
+When staff update `RoomType.base_rate` later, past bookings keep their original `booked_rate`.
+Revenue reports calculate totals from `booked_rate` and `nights`, so past reports never change.
 
-Check if you already have it:
-```bash
-python --version
-```
-You need 3.10 or newer. If you don't have Python, install it from
-[python.org](https://python.org) (Windows/Mac) or via your package manager (Linux
-e.g. `sudo pacman -S python` on Arch).
+`Booking` serves as the transaction table linking `Guest`, `Room`, and `Staff`.
+Separating core records from transaction rows matches the CCINFOM project guidelines.
 
-### 2. Install MySQL or MariaDB
+## Business rules
 
-- **Windows/Mac:** install MySQL Community Server from mysql.com, or MariaDB from
-  mariadb.org.
-- **Arch Linux:** `sudo pacman -S mariadb`, then:
-  ```bash
-  sudo mariadb-install-db --user=mysql --basedir=/usr --datadir=/var/lib/mysql
-  sudo systemctl start mariadb
-  sudo systemctl enable mariadb
-  sudo mariadb-secure-installation
-  ```
-- **A GUI tool helps a lot as a beginner** install MySQL Workbench (or DBeaver) so you
-  can see your tables and data visually instead of only through the terminal.
+The app enforces these rules across models, forms, views, and reports:
 
-### 3. Create the database and a user
+- Check-out date must fall after check-in date on every new booking.
+- A new booking cannot overlap an existing `reserved` or `checked-in` booking for the same room.
+- Adjacent stays on the same room succeed when one booking checks out as another checks in.
+- Saving a new booking copies `RoomType.base_rate` into `Booking.booked_rate` when `booked_rate` has no value.
+- Updating `RoomType.base_rate` never changes `Booking.booked_rate` on existing bookings.
+- Creating a booking sets an `available` room to `reserved` and leaves an `occupied` room as `occupied`.
+- Staff can check in a booking only when its status is `reserved`.
+- Checking in a booking sets the booking status to `checked-in` and sets the room status to `occupied`.
+- Staff can check out a booking only when its status is `checked-in`.
+- Checking out a booking sets the booking status to `completed`.
+- Checking out sets the room status to `reserved` if another `reserved` booking exists for that room.
+- Checking out sets the room status to `available` if no other `reserved` booking exists for that room.
+- Staff can cancel a booking only when its status is `reserved`.
+- Cancelling a booking sets the booking status to `cancelled`.
+- Cancelling leaves an `occupied` room as `occupied`.
+- Cancelling sets a non-occupied room to `reserved` if another `reserved` booking exists.
+- Otherwise cancelling sets a non-occupied room to `available`.
+- Booking creation, check-in, check-out, and cancellation writes run inside atomic transactions.
+- An atomic transaction saves all related database updates together or undoes all of them on failure.
+- The app displays status messages on every page after allowed or blocked booking actions.
+- Dashboard metrics and monthly reports exclude `cancelled` bookings.
+- Dashboard available room counts include only rooms whose status is `available`.
+- Occupancy reports divide booked room-nights in each month by total rooms times days in that month.
+- Occupancy reports count only the nights of each booking that fall inside each month.
 
-Log into MySQL/MariaDB:
-```bash
-sudo mariadb -u root -p
-```
-Then run:
-```sql
-CREATE DATABASE hotel_db;
-CREATE USER 'hoteluser'@'localhost' IDENTIFIED BY 'yourpassword';
-GRANT ALL PRIVILEGES ON hotel_db.* TO 'hoteluser'@'localhost';
-FLUSH PRIVILEGES;
-EXIT;
-```
-*(Replace `yourpassword` with something you'll remember — you'll put it in your `.env`
-file in a later step.)*
+## Setup and installation
 
-### 4. Download this project
+Complete these steps in order from your terminal.
 
-```bash
-git clone https://github.com/AmaneKai/CCINFOM-DBAPP-SAMPLE.git
-cd CCINFOM-DBAPP-SAMPLE/hotel_system
-```
-*(If you don't have `git`, you can also just download the project as a ZIP and extract
-it.)*
+1. Install Python 3.12 or newer from [python.org](https://www.python.org) or your system package manager.
 
-### 5. Create a virtual environment
+   ```bash
+   python3 --version
+   ```
 
-This keeps this project's Python packages separate from everything else on your
-computer.
-```bash
-python -m venv .venv
-```
-Activate it **you have to do this every time you open a new terminal to work on this
-project:**
-- Mac/Linux: `source .venv/bin/activate`
-- Windows (PowerShell): `.venv\Scripts\Activate.ps1`
+2. Install `uv` by following the official guide at [docs.astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/).
 
-You'll know it worked if you see `(.venv)` appear at the start of your terminal prompt.
+   ```bash
+   uv --version
+   ```
 
-### 6. Install the project's dependencies
+3. Install MySQL Community Server from [mysql.com](https://dev.mysql.com) or MariaDB from [mariadb.org](https://mariadb.org).
 
-```bash
-pip install -r requirements.txt
-```
-This reads the `requirements.txt` file and installs every Python package this project
-needs (Django, the MySQL driver, PDF/chart libraries, etc.) all at once.
+   Start the database service after installation finishes.
+   Install MySQL Workbench or DBeaver if you want a visual table viewer.
 
-> If `mysqlclient` fails to install, it's usually missing system-level build tools.
-> - Arch: `sudo pacman -S mariadb-libs base-devel pkgconf`
-> - Then retry `pip install -r requirements.txt`
+4. Log into MySQL or MariaDB and create the `hotel_db` database and user.
 
-### 7. Set up your environment file
+   ```bash
+   mysql -u root -p
+   ```
 
-Django reads its secret key, debug flag, and database credentials from a `.env` file
-**not** from `settings.py` directly. This keeps your password out of git. Copy the
-template and fill in your own values:
+   Run these SQL statements at the MySQL prompt and replace `yourpassword` with your own password:
 
-```bash
-cp .env.example .env
-```
+   ```sql
+   CREATE DATABASE hotel_db;
+   CREATE USER 'hoteluser'@'localhost' IDENTIFIED BY 'yourpassword';
+   GRANT ALL PRIVILEGES ON hotel_db.* TO 'hoteluser'@'localhost';
+   FLUSH PRIVILEGES;
+   EXIT;
+   ```
 
-Open `.env` in a text editor. It should match what you set up in step 3:
-```
-DJANGO_SECRET_KEY=pick-any-long-random-string-here
-DJANGO_DEBUG=True
-DJANGO_ALLOWED_HOSTS=
+5. Clone this repository and move into the `hotel_system` folder.
 
-DB_ENGINE=django.db.backends.mysql
-DB_NAME=hotel_db
-DB_USER=hoteluser
-DB_PASSWORD=yourpassword
-DB_HOST=127.0.0.1
-DB_PORT=3306
-```
-`.env` is listed in `.gitignore`, so it will never get committed only `.env.example`
-(with placeholder values) is meant to be shared/committed.
+   ```bash
+   git clone https://github.com/AmaneKai/CCINFOM-DBAPP-SAMPLE.git
+   cd CCINFOM-DBAPP-SAMPLE/hotel_system
+   ```
 
-### 8. Create the actual database tables
+6. Sync dependencies with `uv` to create `.venv` and install all packages from `uv.lock`.
 
-This is the step where Django reads `models.py` and turns it into real SQL tables:
-```bash
-python manage.py makemigrations
-python manage.py migrate
-```
-If this finishes with no red error text, your tables now exist inside `hotel_db`. You
-can double check by opening MySQL Workbench and looking for tables like
-`hotel_room`, `hotel_guest`, etc.
+   ```bash
+   uv sync
+   ```
 
-### 9. Create a login for the admin panel
+Warning: Never commit your `.env` file to Git because it stores your local database password.
 
-```bash
-python manage.py createsuperuser
-```
-It'll ask for a username, an email (can be fake), and a password this is what you'll
-use to log into `/admin/` later.
+7. Copy `.env.example` to `.env` and update `DB_PASSWORD` to match step 4.
 
-### 10. Fill the database with sample data
+   ```bash
+   cp .env.example .env
+   ```
 
-Open `seed_data.sql` in MySQL Workbench (or run it via the command line) against your
-`hotel_db` database. This adds sample bookings plus rooms, guests, and staff so the
-reports and dashboard actually have something to show instead of being empty.
-```bash
-mariadb -u hoteluser -p hotel_db < seed_data.sql
-```
+   Edit `.env` so it contains your local settings:
 
-## Running the project
+   ```dotenv
+   DJANGO_SECRET_KEY=pick-any-long-random-string-here
+   DJANGO_DEBUG=True
+   DJANGO_ALLOWED_HOSTS=
 
-Every time you want to work on or view the project:
+   DB_ENGINE=django.db.backends.mysql
+   DB_NAME=hotel_db
+   DB_USER=hoteluser
+   DB_PASSWORD=yourpassword
+   DB_HOST=127.0.0.1
+   DB_PORT=3306
+   ```
 
-```bash
-# 1. Activate your virtual environment first (see step 5 above)
-source .venv/bin/activate    # or the Windows equivalent
+   Django reads `.env` on startup.
+   Django uses safe local defaults if `.env` omits a variable.
 
-# 2. Start the server
-python manage.py runserver
-```
+8. Apply Django migrations to create all database tables inside `hotel_db`.
 
-You'll see a message saying it's running at `http://127.0.0.1:8000/`. Open that in your
-browser. To stop the server, go back to the terminal and press `Ctrl+C`.
+   ```bash
+   uv run python manage.py migrate
+   ```
 
-**Pages to try:**
-- `http://127.0.0.1:8000/` — the main dashboard
-- `http://127.0.0.1:8000/admin/` — the Django Admin panel (log in with the superuser
-  account from step 9) — this is where records management (add/edit/delete rooms,
-  guests, staff) lives
-- `http://127.0.0.1:8000/booking/new/` — create a new booking (a transaction)
-- `http://127.0.0.1:8000/reports/revenue/` — revenue report with a chart and PDF export
-- `http://127.0.0.1:8000/reports/occupancy/` — occupancy report, same idea
+9. Create an admin user so you can sign in to `/admin/`.
 
-## Features implemented
+   ```bash
+   uv run python manage.py createsuperuser
+   ```
 
-**Records management** (via Django Admin — zero custom code needed):
-- Room, Guest, Staff, RoomType add / edit / delete / list for all four; Room and
-  Guest additionally have filtering and search configured
-- "View record with related records" e.g. opening a Room shows its Booking history
-  inline
+Warning: Run `seed_data.sql` only after migrations finish, because the script empties and refills all five tables.
 
-**Transactions** (multi-step operations touching several tables at once):
-- Create booking / reservation
-- Check-in
-- Check-out (calculates the bill automatically)
+10. Load the sample records from `seed_data.sql` into `hotel_db`.
 
-**Reports** (both required to have a time filter per the proposal guidelines):
-- Occupancy report monthly occupancy rate, month-over-month change, downloadable PDF
-- Revenue report monthly revenue, month-over-month growth, year-over-year growth,
-  downloadable PDF with an embedded chart
+    ```bash
+    mysql -u hoteluser -p hotel_db < seed_data.sql
+    ```
 
-**Dashboard:**
-- Summary cards at a glance (occupancy rate, revenue this month, average stay length,
-  available rooms)
-- Recent bookings list with one-click check-in/check-out buttons
+## Run the app
 
-## How this maps to the proposal guidelines
+Follow these steps each time you want to open the app locally.
 
-| Guideline requirement | Where it lives in this project |
+1. Move into the `hotel_system` folder.
+
+   ```bash
+   cd hotel_system
+   ```
+
+2. Start the Django development server through `uv`.
+
+   ```bash
+   uv run python manage.py runserver
+   ```
+
+3. Open `http://127.0.0.1:8000/` in your web browser.
+
+   Visit these pages to test every feature:
+
+   - Open `http://127.0.0.1:8000/` to view the dashboard and recent bookings.
+   - Open `http://127.0.0.1:8000/admin/` to manage records in Django Admin.
+   - Open `http://127.0.0.1:8000/booking/new/` to create a new booking.
+   - Open `http://127.0.0.1:8000/reports/occupancy/` to view the monthly occupancy report and export a PDF.
+   - Open `http://127.0.0.1:8000/reports/revenue/` to view the monthly revenue report and export a PDF.
+
+4. Press `Ctrl+C` in the terminal to stop the server.
+
+### Run the automated tests
+
+Run the test suite with a temporary SQLite database in memory so tests do not touch `hotel_db`.
+
+1. Run the Django test runner from the `hotel_system` folder.
+
+   ```bash
+   DB_ENGINE=django.db.backends.sqlite3 DB_NAME=:memory: uv run python manage.py test
+   ```
+
+2. Verify that all model changes have matching migration files.
+
+   ```bash
+   DB_ENGINE=django.db.backends.sqlite3 DB_NAME=:memory: uv run python manage.py makemigrations --check --dry-run
+   ```
+
+## Features
+
+**Records management (Django Admin with `django-unfold`)**:
+- Manage `RoomType`, `Room`, `Guest`, `Staff`, and `Booking` records with add, edit, delete, and list pages.
+- Filter `Room` by status and room type, filter `Booking` by status, and search `Guest` by name.
+- View related `Booking` rows inside each `Room` detail page.
+
+**Transactions**:
+- Create a booking with date range and overlap validation.
+- Check in a `reserved` booking with one click from the dashboard.
+- Cancel a `reserved` booking with one click from the dashboard.
+- Review the final bill on `check_out.html` before confirming check-out.
+
+**Reports**:
+- View monthly occupancy rates, booking counts, and month-over-month changes by year.
+- View monthly revenue, booking counts, month-over-month growth, and year-over-year growth by year.
+- Download either report as a PDF directly in the browser with `html2pdf.js`.
+
+**Dashboard**:
+- Track live occupancy rate, month-to-date revenue, average stay length, and available rooms.
+- Review recent bookings with status badges and action buttons.
+
+## Proposal guidelines mapping
+
+| Guideline requirement | Where it lives in this app |
 |---|---|
-| ≥2 core record tables, each with add/update/delete/view/list | Room, Guest, Staff (+RoomType) via Django Admin |
-| "View record & related records" per table | Room's admin page shows its bookings inline |
-| ≥2 transactions combining multiple records | Create booking, Check-in, Check-out |
-| ≥2 reports with a time dimension, aggregated across records | Occupancy report, Revenue report (both monthly, with a year selector) |
-| Minimum 10 records per table | Partially met by `seed_data.sql` see [Known limitations](#known-limitations) |
-| 3-tier architecture | Presentation (templates / Admin) → Business logic (`views.py`, `reporting.py`) → Data (`models.py` + MySQL) |
+| Two or more core tables with add, edit, delete, and list pages | `RoomType`, `Room`, `Guest`, and `Staff` in Django Admin |
+| View record with related records | `RoomAdmin` shows related `Booking` rows inside each `Room` page |
+| Two or more multi-table transactions | Create booking, Check in, Check out, and Cancel booking |
+| Two or more time-filtered reports | Monthly Occupancy report and Revenue report with year selector |
+| Minimum 10 records per table | `seed_data.sql` loads 10 room types, 10 rooms, 20 guests, 10 staff, and 65 bookings |
+| Three-tier architecture | Templates and Admin, Views and Reporting, and Models with MySQL |
 
-## Troubleshooting common errors
+## Troubleshooting
 
-**`AttributeError: module 'hotel.views' has no attribute '...'`**
-Means `urls.py` is referencing a function that doesn't exist (or isn't spelled exactly
-the same) in `views.py`. Open both files and make sure every function named in
-`urls.py` actually exists in `views.py`.
+**Database connection fails with `OperationalError`**:
+Start your MySQL or MariaDB service and verify your `.env` credentials.
+Check that `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, and `DB_PORT` match step 4.
 
-**Server won't connect to the database / `OperationalError`**
-- Is MySQL/MariaDB actually running? Check with `sudo systemctl status mariadb`
-  (Linux) or check Services (Windows).
-- Double-check the values in your `.env` file `DB_NAME`, `DB_USER`, `DB_PASSWORD`,
-  `DB_HOST`, `DB_PORT` match exactly what you created in step 3.
+**`AttributeError: module 'hotel.views' has no attribute '...'`**:
+Fix the misspelled view name in `hotel_system/urls.py` or `hotel/views.py`.
+Define every function from `hotel_system/urls.py` with the exact same name in `hotel/views.py`.
 
-**`KeyError` mentioning `DJANGO_SECRET_KEY` or a `DB_...` variable on startup**
-Your `.env` file is missing, misnamed, or missing that specific key. Make sure you
-copied `.env.example` to a file literally named `.env` in the same folder as
-`manage.py` (step 7), and that every line from the template is still there.
+**Charts or reports show zero values**:
+Select `2025` or `2026` in the year dropdown or add more rows to `seed_data.sql`.
+The sample bookings only span January 2025 through July 2026.
 
-**`mysqlclient` won't install**
-You're missing system build tools, not a Python problem. See the note under step 6.
-
-**Charts/reports show 0 or look empty**
-Your seed data might not cover the month/year you're viewing. Check `seed_data.sql` —
-it only has bookings for 2025 and part of 2026. Add more `INSERT` rows for other
-months if you want fuller-looking charts.
-
-**Nothing happens when you visit `localhost:8000` after starting the server**
-Make sure the terminal still shows the server running (it should say
-"Starting development server at..." and not have crashed). If it crashed, scroll up in
-the terminal to read the actual error message — it'll usually tell you exactly which
-file and line caused the problem.
+**The browser cannot reach `http://127.0.0.1:8000/`**:
+Check the terminal window to see if `runserver` stopped with an error.
+Read the bottom lines of the error output to find the file and line number.
 
 ## Known limitations
 
-- **`RoomType` (3 rows) and `Staff` (5 rows) in `seed_data.sql` fall short of the
-  "minimum 10 records per table" guideline.** `Room` (10), `Guest` (20), and `Booking`
-  (61) all meet it. If your course grades on that literal count, add more room types
-  and staff members to `seed_data.sql` before submitting this sample intentionally
-  kept those two small because 10 realistic, distinct room *types* or job *positions*
-  for one small hotel felt artificial, but pad them out if your rubric requires it.
-- Seed data only spans 2025 to mid-2026; months without bookings will correctly show 0%
-  occupancy / ₱0 revenue — that's expected, not a bug.
-- PDF exports use "PHP" instead of the ₱ symbol due to font glyph limitations in the PDF
-  rendering library.
-- This is a solo-built sample, not a finished group submission assign your own core
-  tables, transactions, and reports per member per your actual proposal requirements.
+- `seed_data.sql` contains bookings only from January 2025 through July 2026. Later months show zero occupancy and zero revenue.
+- This repository is a solo sample app. Assign tables, transactions, and reports across your group to match your proposal.
